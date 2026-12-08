@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     max_attachment_size_bytes: int = 25 * 1024 * 1024
     max_attachments_per_draft: int = 10
 
+    # --- optional Cloudinary hosting for email builder images ---
+    cloudinary_cloud_name: str = ""
+    cloudinary_upload_preset: str = ""
+    cloudinary_api_key: str = ""
+    cloudinary_api_secret: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

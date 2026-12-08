@@ -72,6 +72,33 @@ export async function apiUpload<T = unknown>(
   return resp.json() as Promise<T>;
 }
 
+export async function apiBlobUrl(path: string): Promise<string | null> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const resp = await fetch(`${BASE}${path}`, { headers });
+  if (!resp.ok) return null;
+  const blob = await resp.blob();
+  return URL.createObjectURL(blob);
+}
+
+export async function apiDownload(path: string, filename: string): Promise<void> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const resp = await fetch(`${BASE}${path}`, { headers });
+  if (!resp.ok) throw new ApiError(resp.status, resp.statusText);
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export async function login(email: string, password: string): Promise<void> {
   const data = await api<{ access_token: string }>("/auth/login", {
     method: "POST",

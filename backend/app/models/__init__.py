@@ -25,6 +25,13 @@ from app.models.email import (
 )
 from app.models.email_template import EmailTemplate
 from app.models.list import ContactList, contact_list_association
+from app.models.send_mail import (
+    EmailAsset,
+    MailBatch,
+    MailBatchAttachment,
+    MailRecipientDraft,
+    MailTemplate,
+)
 from app.models.sender_profile import SenderProfile
 from app.models.user import AuditLog, User
 
@@ -38,6 +45,11 @@ __all__ = [
     "contact_list_association",
     "Attachment",
     "Campaign",
+    "EmailAsset",
+    "MailTemplate",
+    "MailBatch",
+    "MailBatchAttachment",
+    "MailRecipientDraft",
     "SenderProfile",
     "EmailDraft",
     "EmailTemplate",

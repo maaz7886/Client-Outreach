@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { BuilderSavePayload, EmailBuilderModal } from "@/components/EmailBuilder";
+import {
+  EditorConfig,
+  EmailTemplateType,
+  compileEmailHtmlClient,
+  resolveHtmlAssetsForPreview,
+} from "@/lib/emailCompiler";
 
 type TemplateRow = {
   id: number;
@@ -9,6 +16,11 @@ type TemplateRow = {
   description: string | null;
   additional_context: string | null;
   formatting_notes: string | null;
+  template_mode?: "text" | "html_builder";
+  template_type?: EmailTemplateType | null;
+  subject_template?: string | null;
+  html_content?: string | null;
+  editor_config?: EditorConfig | null;
 };
 
 function Modal({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
@@ -23,7 +35,7 @@ function Modal({ onClose, children }: { onClose: () => void; children: React.Rea
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          background: "#fff", borderRadius: 16, padding: 28, width: 520, maxWidth: "95vw",
+          background: "#fff", borderRadius: 16, padding: 28, width: 580, maxWidth: "95vw",
           maxHeight: "90vh", overflow: "auto",
           boxShadow: "0 8px 40px rgba(0,0,0,0.18)", border: "1px solid #dceae2",
         }}
@@ -118,8 +130,15 @@ function PreviewModal({ template, onClose }: { template: TemplateRow; onClose: (
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+
+  const isHtml = template.template_mode === "html_builder" && (template.editor_config || template.html_content);
 
   useEffect(() => {
+    if (isHtml) {
+      setLoading(false);
+      return;
+    }
     api<{ preview: string }>(`/api/templates/${template.id}/preview`, {
       method: "POST",
       body: JSON.stringify({}),
@@ -127,7 +146,19 @@ function PreviewModal({ template, onClose }: { template: TemplateRow; onClose: (
       .then((d) => { setPreview(d.preview); setErr(null); })
       .catch((e) => setErr(String(e)))
       .finally(() => setLoading(false));
-  }, [template.id]);
+  }, [template.id, isHtml]);
+
+  const renderedHtml = isHtml
+    ? template.editor_config
+      ? compileEmailHtmlClient(template.editor_config, {
+          name: "Dr. Rajesh Kumar",
+          college: "IIT Bombay",
+          company: "IIT Bombay",
+          email: "tpo@iitb.ac.in",
+          unsubscribe_url: "#unsubscribe",
+        })
+      : resolveHtmlAssetsForPreview(template.html_content ?? "")
+    : null;
 
   return (
     <Modal onClose={onClose}>
@@ -136,19 +167,38 @@ function PreviewModal({ template, onClose }: { template: TemplateRow; onClose: (
           <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: "#0f3622" }}>Preview: {template.name}</h2>
           <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 20, color: "#6b9e7e" }}>✕</button>
         </div>
-        <p style={{ margin: 0, fontSize: 12, color: "#6b9e7e" }}>
-          Shows how this template augments the draft-generation prompt (sample fact sheet).
-        </p>
-        {loading && <p style={{ fontSize: 13, color: "#94b5a0" }}>Loading preview…</p>}
-        {err && <p style={{ color: "#dc2626", fontSize: 12 }}>⚠ {err}</p>}
-        {preview && (
-          <pre style={{
-            whiteSpace: "pre-wrap", background: "#f8faf9", border: "1px solid #e8f0ec",
-            borderRadius: 10, padding: "14px 16px", fontSize: 12, color: "#2d4a38",
-            lineHeight: 1.6, margin: 0, fontFamily: "inherit", maxHeight: 360, overflow: "auto",
-          }}>
-            {preview}
-          </pre>
+        {isHtml && renderedHtml ? (
+          <>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => setDevice("desktop")} style={{ background: device === "desktop" ? "#0f3622" : "#f0f7f3", color: device === "desktop" ? "#fff" : "#3d6b4f", border: "1px solid #cce0d4", borderRadius: 6, padding: "4px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Desktop</button>
+              <button onClick={() => setDevice("mobile")} style={{ background: device === "mobile" ? "#0f3622" : "#f0f7f3", color: device === "mobile" ? "#fff" : "#3d6b4f", border: "1px solid #cce0d4", borderRadius: 6, padding: "4px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Mobile</button>
+            </div>
+            <div style={{ display: "flex", justifyContent: "center", background: "#eef2ef", padding: 10, borderRadius: 10 }}>
+              <iframe
+                title="HTML Template Preview"
+                srcDoc={renderedHtml}
+                sandbox=""
+                style={{ width: device === "mobile" ? 375 : "100%", height: 460, border: "1px solid #dceae2", borderRadius: 8, background: "#fff" }}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <p style={{ margin: 0, fontSize: 12, color: "#6b9e7e" }}>
+              Shows how this text-prompt template augments the draft-generation prompt (sample fact sheet).
+            </p>
+            {loading && <p style={{ fontSize: 13, color: "#94b5a0" }}>Loading preview…</p>}
+            {err && <p style={{ color: "#dc2626", fontSize: 12 }}>⚠ {err}</p>}
+            {preview && (
+              <pre style={{
+                whiteSpace: "pre-wrap", background: "#f8faf9", border: "1px solid #e8f0ec",
+                borderRadius: 10, padding: "14px 16px", fontSize: 12, color: "#2d4a38",
+                lineHeight: 1.6, margin: 0, fontFamily: "inherit", maxHeight: 360, overflow: "auto",
+              }}>
+                {preview}
+              </pre>
+            )}
+          </>
         )}
       </div>
     </Modal>
@@ -158,8 +208,10 @@ function PreviewModal({ template, onClose }: { template: TemplateRow; onClose: (
 export default function TemplatesPage() {
   const [rows, setRows] = useState<TemplateRow[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [editing, setEditing] = useState<TemplateRow | null>(null);
+  const [creatingText, setCreatingText] = useState(false);
+  const [creatingHtml, setCreatingHtml] = useState(false);
+  const [editingText, setEditingText] = useState<TemplateRow | null>(null);
+  const [editingHtml, setEditingHtml] = useState<TemplateRow | null>(null);
   const [previewing, setPreviewing] = useState<TemplateRow | null>(null);
 
   const load = useCallback(() => {
@@ -169,6 +221,25 @@ export default function TemplatesPage() {
   }, []);
 
   useEffect(load, [load]);
+
+  async function saveHtmlTemplate(existing: TemplateRow | null, payload: BuilderSavePayload) {
+    const body = {
+      name: payload.name,
+      description: payload.description || null,
+      additional_context: payload.additional_context || null,
+      formatting_notes: payload.formatting_notes || null,
+      template_mode: "html_builder",
+      template_type: payload.template_type,
+      subject_template: payload.subject_template,
+      editor_config: payload.editor_config,
+    };
+    if (existing) {
+      await api(`/api/templates/${existing.id}`, { method: "PATCH", body: JSON.stringify(body) });
+    } else {
+      await api("/api/templates", { method: "POST", body: JSON.stringify(body) });
+    }
+    load();
+  }
 
   if (error) {
     return (
@@ -180,11 +251,11 @@ export default function TemplatesPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      {creating && (
+      {creatingText && (
         <TemplateFormModal
-          title="Create Email Template"
+          title="Create Text-Prompt Template"
           initial={{ name: "", description: "", additional_context: "", formatting_notes: "" }}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreatingText(false)}
           onSave={async (data) => {
             await api("/api/templates", {
               method: "POST",
@@ -193,24 +264,25 @@ export default function TemplatesPage() {
                 description: data.description || undefined,
                 additional_context: data.additional_context || undefined,
                 formatting_notes: data.formatting_notes || undefined,
+                template_mode: "text",
               }),
             });
             load();
           }}
         />
       )}
-      {editing && (
+      {editingText && (
         <TemplateFormModal
-          title="Edit Email Template"
+          title="Edit Text-Prompt Template"
           initial={{
-            name: editing.name,
-            description: editing.description ?? "",
-            additional_context: editing.additional_context ?? "",
-            formatting_notes: editing.formatting_notes ?? "",
+            name: editingText.name,
+            description: editingText.description ?? "",
+            additional_context: editingText.additional_context ?? "",
+            formatting_notes: editingText.formatting_notes ?? "",
           }}
-          onClose={() => setEditing(null)}
+          onClose={() => setEditingText(null)}
           onSave={async (data) => {
-            await api(`/api/templates/${editing.id}`, {
+            await api(`/api/templates/${editingText.id}`, {
               method: "PATCH",
               body: JSON.stringify({
                 name: data.name,
@@ -223,31 +295,65 @@ export default function TemplatesPage() {
           }}
         />
       )}
+      {creatingHtml && (
+        <EmailBuilderModal
+          title="Create Visual HTML Email Template"
+          mode="outreach"
+          initialSubject="Workshop on Artificial Intelligence for {{college}}"
+          onClose={() => setCreatingHtml(false)}
+          onSave={(payload) => saveHtmlTemplate(null, payload)}
+        />
+      )}
+      {editingHtml && (
+        <EmailBuilderModal
+          title={`Edit HTML Template — ${editingHtml.name}`}
+          mode="outreach"
+          initialName={editingHtml.name}
+          initialDescription={editingHtml.description ?? ""}
+          initialSubject={editingHtml.subject_template ?? "Workshop on AI for {{college}}"}
+          initialConfig={editingHtml.editor_config ?? null}
+          initialAdditionalContext={editingHtml.additional_context ?? ""}
+          initialFormattingNotes={editingHtml.formatting_notes ?? ""}
+          onClose={() => setEditingHtml(null)}
+          onSave={(payload) => saveHtmlTemplate(editingHtml, payload)}
+        />
+      )}
       {previewing && <PreviewModal template={previewing} onClose={() => setPreviewing(null)} />}
 
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: "#0f3622", margin: 0 }}>Email Templates</h1>
           <p style={{ color: "#6b9e7e", fontSize: 13, marginTop: 2 }}>
-            Reusable context and formatting hints — appended to draft generation, not the core LLM prompt
+            Create reusable Visual HTML Templates (Simple Text, Professional Document, Branded Marketing) or classic Text Prompt Templates
           </p>
         </div>
-        <button
-          onClick={() => setCreating(true)}
-          style={{
-            background: "linear-gradient(135deg,#0f3622,#1a5c38)", color: "#fff", border: "none",
-            borderRadius: 8, padding: "9px 20px", fontSize: 13, fontWeight: 700, cursor: "pointer",
-          }}
-        >
-          + New Template
-        </button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            onClick={() => setCreatingText(true)}
+            style={{
+              background: "#f0f7f3", color: "#1a5c38", border: "1.5px solid #cce0d4",
+              borderRadius: 8, padding: "9px 16px", fontSize: 13, fontWeight: 700, cursor: "pointer",
+            }}
+          >
+            + Text Template
+          </button>
+          <button
+            onClick={() => setCreatingHtml(true)}
+            style={{
+              background: "linear-gradient(135deg,#0f3622,#1a5c38)", color: "#fff", border: "none",
+              borderRadius: 8, padding: "9px 20px", fontSize: 13, fontWeight: 700, cursor: "pointer",
+            }}
+          >
+            + New HTML Template
+          </button>
+        </div>
       </div>
 
       <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #dceae2", overflow: "hidden" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
             <tr style={{ background: "#f0f7f3" }}>
-              {["Name", "Description", "Context", "Formatting", "Actions"].map((h) => (
+              {["Name", "Format / Type", "Description", "Context", "Actions"].map((h) => (
                 <th key={h} style={{ padding: "10px 14px", textAlign: "left", fontSize: 11, fontWeight: 700, color: "#3d6b4f", textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: "1px solid #dceae2" }}>
                   {h}
                 </th>
@@ -255,42 +361,63 @@ export default function TemplatesPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((t, i) => (
-              <tr key={t.id} style={{ borderTop: "1px solid #f0f7f3", background: i % 2 === 0 ? "#fff" : "#fafcfb" }}>
-                <td style={{ padding: "10px 14px", fontWeight: 600, color: "#0f3622" }}>{t.name}</td>
-                <td style={{ padding: "10px 14px", color: "#4a7a5c", maxWidth: 180 }}>
-                  {t.description ?? <span style={{ color: "#c0d8c8" }}>—</span>}
-                </td>
-                <td style={{ padding: "10px 14px", color: "#4a7a5c", maxWidth: 200 }}>
-                  {t.additional_context
-                    ? <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.additional_context}</span>
-                    : <span style={{ color: "#c0d8c8" }}>—</span>}
-                </td>
-                <td style={{ padding: "10px 14px", color: "#4a7a5c", maxWidth: 200 }}>
-                  {t.formatting_notes
-                    ? <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.formatting_notes}</span>
-                    : <span style={{ color: "#c0d8c8" }}>—</span>}
-                </td>
-                <td style={{ padding: "10px 14px", whiteSpace: "nowrap" }}>
-                  <button onClick={() => setPreviewing(t)} style={{ background: "#fffbeb", color: "#92400e", border: "1px solid #fde68a", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer", marginRight: 6 }}>Preview</button>
-                  <button onClick={() => setEditing(t)} style={{ background: "#e8f5ee", color: "#1a5c38", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer", marginRight: 6 }}>✏ Edit</button>
-                  <button
-                    onClick={async () => {
-                      if (!confirm(`Delete template "${t.name}"?`)) return;
-                      await api(`/api/templates/${t.id}`, { method: "DELETE" });
-                      load();
-                    }}
-                    style={{ background: "#fee2e2", color: "#dc2626", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-                  >
-                    🗑 Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {rows.map((t, i) => {
+              const isHtml = t.template_mode === "html_builder";
+              return (
+                <tr key={t.id} style={{ borderTop: "1px solid #f0f7f3", background: i % 2 === 0 ? "#fff" : "#fafcfb" }}>
+                  <td style={{ padding: "10px 14px", fontWeight: 600, color: "#0f3622" }}>{t.name}</td>
+                  <td style={{ padding: "10px 14px" }}>
+                    <span style={{
+                      background: isHtml ? "#d1fae5" : "#f3f4f6",
+                      color: isHtml ? "#065f46" : "#4b5563",
+                      borderRadius: 20, padding: "3px 10px", fontSize: 11, fontWeight: 700, whiteSpace: "nowrap",
+                    }}>
+                      {isHtml ? `HTML · ${(t.template_type ?? "document").replace(/_/g, " ")}` : "Text Prompt"}
+                    </span>
+                  </td>
+                  <td style={{ padding: "10px 14px", color: "#4a7a5c", maxWidth: 180 }}>
+                    {t.description ?? <span style={{ color: "#c0d8c8" }}>—</span>}
+                  </td>
+                  <td style={{ padding: "10px 14px", color: "#4a7a5c", maxWidth: 220 }}>
+                    {t.additional_context
+                      ? <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.additional_context}</span>
+                      : <span style={{ color: "#c0d8c8" }}>—</span>}
+                  </td>
+                  <td style={{ padding: "10px 14px", whiteSpace: "nowrap" }}>
+                    <button onClick={() => setPreviewing(t)} style={{ background: "#fffbeb", color: "#92400e", border: "1px solid #fde68a", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer", marginRight: 6 }}>Preview</button>
+                    <button
+                      onClick={() => (isHtml ? setEditingHtml(t) : setEditingText(t))}
+                      style={{ background: "#e8f5ee", color: "#1a5c38", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer", marginRight: 6 }}
+                    >
+                      ✏ Edit
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await api(`/api/templates/${t.id}/duplicate`, { method: "POST" });
+                        load();
+                      }}
+                      style={{ background: "#eff6ff", color: "#1e40af", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer", marginRight: 6 }}
+                    >
+                      Duplicate
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (!confirm(`Delete template "${t.name}"?`)) return;
+                        await api(`/api/templates/${t.id}`, { method: "DELETE" });
+                        load();
+                      }}
+                      style={{ background: "#fee2e2", color: "#dc2626", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                    >
+                      🗑 Delete
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
             {rows.length === 0 && (
               <tr>
                 <td colSpan={5} style={{ padding: "32px 16px", textAlign: "center", color: "#94b5a0" }}>
-                  No templates yet — create one to use when generating drafts.
+                  No templates yet — create an HTML or Text template to use when generating drafts.
                 </td>
               </tr>
             )}

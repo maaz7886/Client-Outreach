@@ -23,6 +23,7 @@ ALLOWED_EXTENSIONS: dict[str, str] = {
     "jpeg": "image/jpeg",
     "jpg": "image/jpeg",
     "webp": "image/webp",
+    "gif": "image/gif",
 }
 
 

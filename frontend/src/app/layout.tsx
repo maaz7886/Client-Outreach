@@ -17,6 +17,7 @@ const nav = [
   { href: "/drafts", label: "Approval Queue" },
   { href: "/campaigns", label: "Campaigns" },
   { href: "/senders", label: "Senders" },
+  { href: "/send-mail", label: "✉ Send Mail" },
 ];
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -51,7 +52,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <Link
                   key={n.href}
                   href={n.href}
-                  style={{ color: "#a8d5bc", fontSize: 13, fontWeight: 500, padding: "8px 14px", borderRadius: 6, transition: "all 0.15s" }}
+                  style={{ color: "#a8d5bc", fontSize: 13, fontWeight: 500, padding: "8px 10px", borderRadius: 6, transition: "all 0.15s", whiteSpace: "nowrap" }}
                   className="hover:text-white hover:bg-white/10"
                 >
                   {n.label}

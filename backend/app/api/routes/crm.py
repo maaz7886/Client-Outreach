@@ -478,7 +478,7 @@ def list_drafts(status: str = "DRAFT", limit: int = 50, offset: int = 0,
             "id": d.id, "contact": contact.full_name, "college": contact.college.name,
             "email": contact.email, "touch": d.touch_number,
             "chosen_subject": d.chosen_subject, "subject_options": d.subject_options,
-            "body_text": d.body_text, "lint": d.lint_report,
+            "body_text": d.body_text, "body_html": d.body_html, "lint": d.lint_report,
             "attachments": attachment_map.get(d.id, []),
         })
     return {"total": total, "items": out}
@@ -487,6 +487,7 @@ def list_drafts(status: str = "DRAFT", limit: int = 50, offset: int = 0,
 class DraftPatch(BaseModel):
     chosen_subject: str | None = None
     body_text: str | None = None
+    body_html: str | None = None
 
 
 @router.patch("/drafts/{draft_id}")
@@ -501,6 +502,9 @@ def patch_draft(draft_id: int, body: DraftPatch,
         draft.chosen_subject = body.chosen_subject
     if body.body_text is not None:
         draft.body_text = body.body_text
+    if body.body_html is not None:
+        from app.email_builder.sanitizer import sanitize_email_html
+        draft.body_html = sanitize_email_html(body.body_html)
     contact = db.get(Contact, draft.contact_id)
     draft.lint_report = lint_draft(
         draft.subject_options or [], draft.body_text or "", contact.college.name
@@ -774,6 +778,7 @@ def _generate_drafts_for_contacts(
     db: Session,
     contacts: list[Contact],
     template_context: str | None = None,
+    email_template: EmailTemplate | None = None,
 ) -> dict:
     drafted = 0
     lint_passed = 0
@@ -782,7 +787,10 @@ def _generate_drafts_for_contacts(
     llm = _llm()
     for contact in contacts:
         try:
-            draft = generate_draft(db, contact, llm, template_context=template_context, force_regenerate=True)
+            draft = generate_draft(
+                db, contact, llm, template_context=template_context,
+                force_regenerate=True, email_template=email_template,
+            )
             drafted += 1
             if draft.lint_report and draft.lint_report.get("ok"):
                 lint_passed += 1
@@ -816,10 +824,10 @@ def pipeline_draft_emails(limit: int = 50, template_id: int | None = None,
                            db: Session = Depends(get_db)):
     """Generate email drafts for all VERIFIED contacts that don't have one yet."""
     template_context = _resolve_template_context(db, template_id)
+    template = db.get(EmailTemplate, template_id) if template_id is not None else None
     contacts = _verified_contacts_without_drafts(db, limit)
-    result = _generate_drafts_for_contacts(db, contacts, template_context=template_context)
+    result = _generate_drafts_for_contacts(db, contacts, template_context=template_context, email_template=template)
     if template_id is not None:
-        template = db.get(EmailTemplate, template_id)
         result["template_id"] = template_id
         result["template_name"] = template.name if template else None
     return result
@@ -834,8 +842,9 @@ def draft_emails_for_list(list_id: int, limit: int = 50, template_id: int | None
     if not lst:
         raise HTTPException(404, "List not found")
     template_context = _resolve_template_context(db, template_id)
+    template = db.get(EmailTemplate, template_id) if template_id is not None else None
     contacts = _verified_contacts_without_drafts(db, limit, list_id=list_id)
-    result = _generate_drafts_for_contacts(db, contacts, template_context=template_context)
+    result = _generate_drafts_for_contacts(db, contacts, template_context=template_context, email_template=template)
     response = {
         **result,
         "list_id": lst.id,
@@ -843,7 +852,6 @@ def draft_emails_for_list(list_id: int, limit: int = 50, template_id: int | None
         "eligible_contacts": len(contacts),
     }
     if template_id is not None:
-        template = db.get(EmailTemplate, template_id)
         response["template_id"] = template_id
         response["template_name"] = template.name if template else None
     return response
@@ -1114,6 +1122,10 @@ class EmailTemplateCreate(BaseModel):
     description: str | None = None
     additional_context: str | None = None
     formatting_notes: str | None = None
+    template_mode: str = "text"
+    template_type: str | None = None
+    subject_template: str | None = None
+    editor_config: dict | None = None
 
 
 class EmailTemplatePatch(BaseModel):
@@ -1121,6 +1133,10 @@ class EmailTemplatePatch(BaseModel):
     description: str | None = None
     additional_context: str | None = None
     formatting_notes: str | None = None
+    template_mode: str | None = None
+    template_type: str | None = None
+    subject_template: str | None = None
+    editor_config: dict | None = None
 
 
 class TemplatePreviewIn(BaseModel):
@@ -1134,9 +1150,34 @@ def _email_template_dict(t: EmailTemplate) -> dict:
         "description": t.description,
         "additional_context": t.additional_context,
         "formatting_notes": t.formatting_notes,
+        "template_mode": t.template_mode or "text",
+        "template_type": t.template_type,
+        "subject_template": t.subject_template,
+        "html_content": t.html_content,
+        "editor_config": t.editor_config,
+        "header_config": t.header_config,
+        "footer_config": t.footer_config,
         "created_at": t.created_at,
         "updated_at": t.updated_at,
     }
+
+
+def _apply_html_builder_to_email_template(template: EmailTemplate, editor_config: dict | None, template_type: str | None) -> None:
+    from app.email_builder.compiler import compile_email_html, normalize_editor_config
+    from app.email_builder.sanitizer import html_to_plain_text, sanitize_email_html
+
+    norm = normalize_editor_config(editor_config, template_type=template_type or template.template_type or "professional_document")
+    norm["body_html"] = sanitize_email_html(norm.get("body_html", ""))
+    template.template_mode = "html_builder"
+    template.template_type = norm["template_type"]
+    template.editor_config = norm
+    template.header_config = norm.get("header")
+    template.footer_config = norm.get("footer")
+    template.html_content = compile_email_html(norm, template_type=norm["template_type"])
+    if not template.additional_context:
+        plain = html_to_plain_text(norm["body_html"])
+        if plain:
+            template.additional_context = plain
 
 
 @router.get("/templates")
@@ -1159,14 +1200,26 @@ def create_email_template(body: EmailTemplateCreate,
                           db: Session = Depends(get_db)):
     if not body.name.strip():
         raise HTTPException(422, "Template name is required")
-    if not (body.additional_context or body.formatting_notes):
-        raise HTTPException(422, "Provide additional_context and/or formatting_notes")
-    template = EmailTemplate(
-        name=body.name.strip(),
-        description=body.description,
-        additional_context=body.additional_context,
-        formatting_notes=body.formatting_notes,
-    )
+    if body.template_mode == "html_builder" or body.editor_config is not None:
+        template = EmailTemplate(
+            name=body.name.strip(),
+            description=body.description,
+            additional_context=body.additional_context,
+            formatting_notes=body.formatting_notes,
+            subject_template=body.subject_template,
+            template_mode="html_builder",
+        )
+        _apply_html_builder_to_email_template(template, body.editor_config, body.template_type)
+    else:
+        if not (body.additional_context or body.formatting_notes):
+            raise HTTPException(422, "Provide additional_context and/or formatting_notes")
+        template = EmailTemplate(
+            name=body.name.strip(),
+            description=body.description,
+            additional_context=body.additional_context,
+            formatting_notes=body.formatting_notes,
+            template_mode="text",
+        )
     db.add(template)
     db.commit()
     db.refresh(template)
@@ -1190,10 +1243,45 @@ def patch_email_template(template_id: int, body: EmailTemplatePatch,
         template.additional_context = body.additional_context or None
     if body.formatting_notes is not None:
         template.formatting_notes = body.formatting_notes or None
-    if not (template.additional_context or template.formatting_notes):
+    if body.subject_template is not None:
+        template.subject_template = body.subject_template or None
+    if body.template_mode is not None:
+        template.template_mode = body.template_mode
+
+    if body.editor_config is not None or template.template_mode == "html_builder":
+        if body.editor_config is not None:
+            _apply_html_builder_to_email_template(template, body.editor_config, body.template_type or template.template_type)
+    elif not (template.additional_context or template.formatting_notes):
         raise HTTPException(422, "Template must have additional_context and/or formatting_notes")
     db.commit()
+    db.refresh(template)
     return _email_template_dict(template)
+
+
+@router.post("/templates/{template_id}/duplicate", status_code=201)
+def duplicate_email_template(template_id: int,
+                             user: User = Depends(require_operator),
+                             db: Session = Depends(get_db)):
+    src = db.get(EmailTemplate, template_id)
+    if not src:
+        raise HTTPException(404, "Template not found")
+    dup = EmailTemplate(
+        name=f"{src.name} (Copy)"[:200],
+        description=src.description,
+        additional_context=src.additional_context,
+        formatting_notes=src.formatting_notes,
+        template_mode=src.template_mode,
+        template_type=src.template_type,
+        subject_template=src.subject_template,
+        html_content=src.html_content,
+        editor_config=src.editor_config,
+        header_config=src.header_config,
+        footer_config=src.footer_config,
+    )
+    db.add(dup)
+    db.commit()
+    db.refresh(dup)
+    return _email_template_dict(dup)
 
 
 @router.delete("/templates/{template_id}")

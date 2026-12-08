@@ -138,14 +138,30 @@ def send_approved_batch(
             db.commit()
             continue
 
+        body_html: str | None = None
+        inline_images = []
+        if draft.body_html:
+            from app.email_builder.assets import prepare_html_images_for_smtp
+
+            unsub = unsubscribe_url(contact.id)
+            raw_html = (
+                draft.body_html
+                .replace(UNSUBSCRIBE_TOKEN, unsub)
+                .replace("{{unsubscribe_url}}", unsub)
+                .replace('href="#unsubscribe"', f'href="{unsub}"')
+            )
+            body_html, inline_images = prepare_html_images_for_smtp(raw_html)
+
         result = provider.send(
             OutgoingEmail(
                 to=contact.email,
                 subject=draft.chosen_subject or (draft.subject_options or ["(no subject)"])[0],
                 body_text=render_body(draft, contact),
+                body_html=body_html,
                 from_name=sender_name,
                 from_email=sender_email,
                 attachments=load_draft_attachments(db, draft.id) + campaign_atts,
+                inline_images=inline_images,
             )
         )
         message = EmailMessage(

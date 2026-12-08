@@ -18,6 +18,14 @@ class EmailAttachment:
 
 
 @dataclass
+class InlineImage:
+    cid: str
+    filename: str
+    content: bytes
+    mime_type: str
+
+
+@dataclass
 class OutgoingEmail:
     to: str
     subject: str
@@ -25,6 +33,8 @@ class OutgoingEmail:
     from_name: str
     from_email: str
     attachments: list[EmailAttachment] = field(default_factory=list)
+    body_html: str | None = None
+    inline_images: list[InlineImage] = field(default_factory=list)
 
 
 class SendResult:
@@ -59,6 +69,19 @@ class SMTPSender:
         msg["To"] = email.to
         msg["Subject"] = email.subject
         msg.set_content(email.body_text)
+        if email.body_html:
+            msg.add_alternative(email.body_html, subtype="html")
+            if email.inline_images:
+                html_part = msg.get_payload()[-1]
+                for img in email.inline_images:
+                    maintype, _, subtype = img.mime_type.partition("/")
+                    html_part.add_related(
+                        img.content,
+                        maintype=maintype or "image",
+                        subtype=subtype or "png",
+                        cid=f"<{img.cid}>",
+                        filename=img.filename,
+                    )
         for attachment in email.attachments:
             maintype, _, subtype = attachment.mime_type.partition("/")
             msg.add_attachment(

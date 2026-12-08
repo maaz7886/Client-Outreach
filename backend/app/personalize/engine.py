@@ -96,6 +96,7 @@ def generate_draft(
     db: Session, contact: Contact, llm: LLMProvider, *, touch_number: int = 1,
     max_attempts: int = 2, template_context: str | None = None,
     force_regenerate: bool = True,
+    email_template=None,
 ) -> EmailDraft:
     """Create (or refresh) the draft for a contact/touch. Lint failures are
     retried once with the errors fed back, then stored as DRAFT with a failing
@@ -155,6 +156,37 @@ def generate_draft(
         )
 
     draft.lint_report = report
+    if email_template is not None and getattr(email_template, "template_mode", "text") == "html_builder" and getattr(email_template, "editor_config", None):
+        from html import escape
+        from app.email_builder.compiler import compile_email_html
+        from app.send_mail.personalize import substitute_placeholders
+
+        paras_html = "".join(
+            f"<p>{escape(p.strip()).replace(chr(10), '<br>')}</p>"
+            for p in (draft.body_text or "").split("\n\n")
+            if p.strip()
+        )
+        raw_html = compile_email_html(
+            email_template.editor_config,
+            body_html_override=paras_html,
+            template_type=email_template.template_type,
+        )
+        var_map = {
+            "name": contact.full_name,
+            "full_name": contact.full_name,
+            "first_name": contact.full_name.split()[0] if contact.full_name else "",
+            "email": contact.email or "",
+            "college": contact.college.name if contact.college else "",
+            "company": contact.college.name if contact.college else "",
+            "city": contact.college.city if contact.college else "",
+            "role": contact.designation_raw or contact.role.value,
+            "unsubscribe_url": UNSUBSCRIBE_TOKEN,
+        }
+        draft.body_html = substitute_placeholders(raw_html, var_map)
+        if email_template.subject_template and not draft.chosen_subject:
+            draft.chosen_subject = substitute_placeholders(email_template.subject_template, var_map)
+    else:
+        draft.body_html = None
     draft.status = DraftStatus.DRAFT
     db.commit()
     return draft

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, apiUpload } from "@/lib/api";
+import { resolveHtmlAssetsForPreview } from "@/lib/emailCompiler";
 
 type AttachmentInfo = {
   id: number;
@@ -15,7 +16,7 @@ type AttachmentInfo = {
 type Draft = {
   id: number; contact: string; college: string; email: string | null;
   touch: number; chosen_subject: string | null; subject_options: string[] | null;
-  body_text: string | null; lint: { ok: boolean; errors: string[]; warnings: string[] } | null;
+  body_text: string | null; body_html?: string | null; lint: { ok: boolean; errors: string[]; warnings: string[] } | null;
   attachments?: AttachmentInfo[];
 };
 
@@ -180,6 +181,7 @@ function DraftCard({ draft, onAct, onSave, onAttachmentsChange }: {
   const [body, setBody] = useState(draft.body_text ?? "");
   const [subject, setSubject] = useState(draft.chosen_subject ?? "");
   const [editing, setEditing] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"html" | "text">(draft.body_html ? "html" : "text");
   const [attachments, setAttachments] = useState<AttachmentInfo[]>(draft.attachments ?? []);
   const [attBusy, setAttBusy] = useState(false);
   const [attError, setAttError] = useState<string | null>(null);
@@ -427,17 +429,46 @@ function DraftCard({ draft, onAct, onSave, onAttachmentsChange }: {
           </div>
         ) : (
           <>
-            <p style={{ fontWeight: 700, color: "#0f3622", fontSize: 14, marginBottom: 10 }}>
-              📧 {draft.chosen_subject}
-            </p>
-            <pre style={{
-              whiteSpace: "pre-wrap", background: "#f8faf9",
-              border: "1px solid #e8f0ec", borderRadius: 10,
-              padding: "14px 16px", fontSize: 12, color: "#2d4a38",
-              lineHeight: 1.6, marginBottom: 14, fontFamily: "inherit"
-            }}>
-              {draft.body_text}
-            </pre>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
+              <p style={{ fontWeight: 700, color: "#0f3622", fontSize: 14, margin: 0 }}>
+                📧 {draft.chosen_subject}
+              </p>
+              {draft.body_html && (
+                <div style={{ display: "flex", gap: 4 }}>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode("html")}
+                    style={{ background: previewMode === "html" ? "#0f3622" : "#f0f7f3", color: previewMode === "html" ? "#fff" : "#3d6b4f", border: "1px solid #cce0d4", borderRadius: 6, padding: "3px 9px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    HTML Preview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode("text")}
+                    style={{ background: previewMode === "text" ? "#0f3622" : "#f0f7f3", color: previewMode === "text" ? "#fff" : "#3d6b4f", border: "1px solid #cce0d4", borderRadius: 6, padding: "3px 9px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    Plain Text
+                  </button>
+                </div>
+              )}
+            </div>
+            {draft.body_html && previewMode === "html" ? (
+              <iframe
+                title={`Draft Preview ${draft.id}`}
+                srcDoc={resolveHtmlAssetsForPreview(draft.body_html)}
+                sandbox=""
+                style={{ width: "100%", height: 380, border: "1px solid #dceae2", borderRadius: 10, background: "#f3f6f4", marginBottom: 14 }}
+              />
+            ) : (
+              <pre style={{
+                whiteSpace: "pre-wrap", background: "#f8faf9",
+                border: "1px solid #e8f0ec", borderRadius: 10,
+                padding: "14px 16px", fontSize: 12, color: "#2d4a38",
+                lineHeight: 1.6, marginBottom: 14, fontFamily: "inherit"
+              }}>
+                {draft.body_text}
+              </pre>
+            )}
             {attachmentSection}
             <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
               <button
